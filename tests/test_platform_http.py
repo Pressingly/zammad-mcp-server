@@ -394,6 +394,19 @@ def test_startup_warns_when_links_would_point_at_the_internal_url(caplog):
     assert "accepts any redirect_uri" in caplog.text
 
 
+def test_startup_line_reports_the_pool_and_client_ids_as_set_only(caplog):
+    with caplog.at_level(logging.INFO, logger="zammad_mcp"):
+        platform_http._log_startup(community_settings(ENV), PlatformSettings.from_env(ENV))
+
+    startup = [r.getMessage() for r in caplog.records if r.getMessage().startswith("platform mode:")]
+    assert len(startup) == 1
+    assert "cognito pool=set region=ap-southeast-1" in startup[0]
+    assert "client_id=set" in startup[0]
+    assert "secret=set" in startup[0]
+    assert ENV["COGNITO_USER_POOL_ID"] not in caplog.text
+    assert ENV["OIDC_CLIENT_ID"] not in caplog.text
+
+
 def test_an_unset_allowlist_refuses_to_start():
     env = {key: value for key, value in ENV.items() if key != "MCP_ALLOWED_CLIENT_REDIRECT_URIS"}
 

@@ -262,16 +262,21 @@ def configure_logging(level: str) -> None:
     logging.getLogger(AUDIT_LOGGER).setLevel(logging.INFO)
 
 
+def _presence(value: str | None) -> str:
+    """``set`` or ``unset``: how the startup line reports a value that must not reach the logs."""
+    return "set" if value else "unset"
+
+
 def _log_startup(settings: Settings, platform: PlatformSettings) -> None:
     logger.info(
         "platform mode: upstream=%s client_id=%s base_url=%s scopes=%s redirect_allowlist=%s secret=%s "
         "storage=%s zammad_internal=%s zammad_public=%s email_domain=%s",
-        platform.issuer_url or f"cognito pool={platform.user_pool_id} region={platform.aws_region}",
-        platform.client_id,
+        platform.issuer_url or f"cognito pool={_presence(platform.user_pool_id)} region={platform.aws_region}",
+        _presence(platform.client_id),
         platform.base_url,
         list(platform.scopes),
         platform.redirect_allowlist,
-        "set" if platform.client_secret else "unset",
+        _presence(platform.client_secret),
         "valkey" if platform.storage_url else "memory",
         settings.zammad_url,
         settings.browser_url,
