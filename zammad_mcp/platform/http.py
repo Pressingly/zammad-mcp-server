@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -237,7 +237,27 @@ def build_platform_app(
     return app
 
 
+UPSTREAM_CLIENT_LABEL = "upstream"
+POOL_LABEL = "<pool>"
+
+
 class JSONFormatter(logging.Formatter):
+    """One JSON object per line, with each ``redactions`` value replaced by its label.
+
+    FOSS-744: FastMCP's own loggers print the Cognito client id (expired-token
+    rejections, clients that skip registration) and the pool's issuer URL
+    (discovery errors), so redaction runs on the formatted line.
+    """
+
+    def __init__(self, redactions: Mapping[str, str] | None = None) -> None:
+        super().__init__()
+        self._redactions = tuple((value, label) for value, label in (redactions or {}).items() if value)
+
+    def _redact(self, text: str) -> str:
+        for value, label in self._redactions:
+            text = text.replace(value, label)
+        return text
+
     def format(self, record: logging.LogRecord) -> str:
         entry = {
             "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
@@ -247,31 +267,40 @@ class JSONFormatter(logging.Formatter):
         }
         if record.exc_info and record.exc_info[1]:
             entry["error"] = {"type": type(record.exc_info[1]).__name__, "message": str(record.exc_info[1])}
-        return json.dumps(entry)
+        return self._redact(json.dumps(entry))
 
 
-def configure_logging(level: str) -> None:
+def log_redactions(platform: PlatformSettings) -> dict[str, str]:
+    return {platform.client_id: UPSTREAM_CLIENT_LABEL, platform.user_pool_id or "": POOL_LABEL}
+
+
+def configure_logging(level: str, redactions: Mapping[str, str] | None = None) -> None:
     """JSON on stderr; audit lines (``zammad_mcp.audit``) are kept whatever ``MCP_LOG_LEVEL`` says."""
     for name in LOGGERS:
         target = logging.getLogger(name)
         handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(JSONFormatter())
+        handler.setFormatter(JSONFormatter(redactions))
         target.handlers = [handler]
         target.setLevel(level)
         target.propagate = False
     logging.getLogger(AUDIT_LOGGER).setLevel(logging.INFO)
 
 
+def _presence(value: str | None) -> str:
+    """``set`` or ``unset``: how the startup line reports a value that must not reach the logs."""
+    return "set" if value else "unset"
+
+
 def _log_startup(settings: Settings, platform: PlatformSettings) -> None:
     logger.info(
         "platform mode: upstream=%s client_id=%s base_url=%s scopes=%s redirect_allowlist=%s secret=%s "
         "storage=%s zammad_internal=%s zammad_public=%s email_domain=%s",
-        platform.issuer_url or f"cognito pool={platform.user_pool_id} region={platform.aws_region}",
-        platform.client_id,
+        platform.issuer_url or f"cognito pool={_presence(platform.user_pool_id)} region={platform.aws_region}",
+        _presence(platform.client_id),
         platform.base_url,
         list(platform.scopes),
         platform.redirect_allowlist,
-        "set" if platform.client_secret else "unset",
+        _presence(platform.client_secret),
         "valkey" if platform.storage_url else "memory",
         settings.zammad_url,
         settings.browser_url,
@@ -332,7 +361,7 @@ def run() -> None:
         redis = build_redis(parse_storage_url(platform.storage_url)) if platform.storage_url else None
     except (ConfigError, ValueError) as error:
         sys.exit(f"zammad-mcp: {error}")
-    configure_logging(platform.log_level)
+    configure_logging(platform.log_level, log_redactions(platform))
     _log_startup(settings, platform)
     app = build_platform_app(settings, platform, redis=redis)
     logger.info("serving %s on :%d", ", ".join(served_paths(platform)), settings.http_port)
