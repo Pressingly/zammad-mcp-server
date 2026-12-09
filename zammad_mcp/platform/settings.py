@@ -25,14 +25,13 @@ logger = logging.getLogger(__name__)
 DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 86400
 REFRESH_TOKEN_FALLBACK_SECONDS = 30 * 24 * 60 * 60
 DEFAULT_SCOPES = ("openid",)
-REQUIRED = (
-    "MCP_BASE_URL",
-    "COGNITO_USER_POOL_ID",
-    "COGNITO_AWS_REGION",
-    "OIDC_CLIENT_ID",
-    "ZAMMAD_INTERNAL_BASE_URL",
-    "DEFAULT_EMAIL_DOMAIN",
-)
+REQUIRED = ("MCP_BASE_URL", "OIDC_CLIENT_ID", "ZAMMAD_INTERNAL_BASE_URL")
+COGNITO_REQUIRED = ("COGNITO_USER_POOL_ID", "COGNITO_AWS_REGION")
+# FOSS-891: an OIDC issuer (the central broker) instead of a Cognito pool; see platform/issuer.py.
+ISSUER_ENV = "OIDC_ISSUER_URL"
+# FOSS-891: a deployment whose SSO has no synthetic email domain (Moneta customer clusters) accepts only real
+# addresses: a value without `@` is refused, as with a domain. Explicit, so a forgotten DEFAULT_EMAIL_DOMAIN fails.
+REAL_EMAILS_ONLY_ENV = "ZAMMAD_REAL_EMAILS_ONLY"
 HOSTNAME = re.compile(r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
 NAMESPACE_LENGTH = 12
 LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
@@ -64,6 +63,7 @@ class PlatformSettings:
     client_id: str
     internal_url: str
     default_email_domain: str
+    issuer_url: str = ""
     client_secret: str = field(default="", repr=False)
     jwt_signing_key: str = field(default="", repr=False)
     storage_url: str = field(default="", repr=False)
@@ -99,9 +99,18 @@ class PlatformSettings:
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> PlatformSettings:
         env = os.environ if environ is None else environ
-        missing = [name for name in REQUIRED if not _read(env, name)]
+        issuer_url = _read(env, ISSUER_ENV).rstrip("/")
+        real_emails_only = env_flag(REAL_EMAILS_ONLY_ENV, environ=env)
+        required = (*REQUIRED, *(() if issuer_url else COGNITO_REQUIRED))
+        if not real_emails_only:
+            required = (*required, "DEFAULT_EMAIL_DOMAIN")
+        missing = [name for name in required if not _read(env, name)]
         if missing:
             raise ConfigError("platform mode is missing required settings: " + ", ".join(missing))
+        if issuer_url:
+            _check_issuer(env, issuer_url)
+        if real_emails_only and _read(env, "DEFAULT_EMAIL_DOMAIN"):
+            raise ConfigError(f"{REAL_EMAILS_ONLY_ENV}=true and DEFAULT_EMAIL_DOMAIN are both set: choose one")
         if not _read(env, "OIDC_CLIENT_SECRET") and not _read(env, "MCP_JWT_SIGNING_KEY"):
             raise ConfigError(
                 "platform mode needs OIDC_CLIENT_SECRET (confidential client) or MCP_JWT_SIGNING_KEY (public client)"
@@ -119,7 +128,7 @@ class PlatformSettings:
                 "MCP_ALLOW_ANY_REDIRECT_URI=true to accept any"
             )
         default_email_domain = _read(env, "DEFAULT_EMAIL_DOMAIN").lower()
-        if not HOSTNAME.match(default_email_domain):
+        if default_email_domain and not HOSTNAME.match(default_email_domain):
             raise ConfigError(
                 f"DEFAULT_EMAIL_DOMAIN={default_email_domain!r} must be a bare domain such as askii.ai "
                 "(no @, scheme, path or trailing dot)"
@@ -132,6 +141,7 @@ class PlatformSettings:
             client_id=_read(env, "OIDC_CLIENT_ID"),
             internal_url=_read(env, "ZAMMAD_INTERNAL_BASE_URL").rstrip("/"),
             default_email_domain=default_email_domain,
+            issuer_url=issuer_url,
             client_secret=_read(env, "OIDC_CLIENT_SECRET"),
             jwt_signing_key=_read(env, "MCP_JWT_SIGNING_KEY"),
             storage_url=_read(env, "MCP_OAUTH_STORAGE_URL"),
@@ -151,6 +161,17 @@ class PlatformSettings:
             production=_read(env, "MCP_ENV").lower() == "production",
             http_api_key_route=env_flag("ZAMMAD_HTTP_API_KEY_ROUTE", environ=env),
         )
+
+
+def _check_issuer(env: Mapping[str, str], issuer_url: str) -> None:
+    if _read(env, "COGNITO_USER_POOL_ID"):
+        raise ConfigError(f"{ISSUER_ENV} and COGNITO_USER_POOL_ID are both set: choose one upstream")
+    if not issuer_url.startswith("https://"):
+        raise ConfigError(f"{ISSUER_ENV} must be an https origin")
+    if _read(env, "OIDC_CLIENT_SECRET"):
+        raise ConfigError(f"OIDC_CLIENT_SECRET is set: {ISSUER_ENV} signs in as a public client (PKCE, no secret)")
+    if not _read(env, "MCP_JWT_SIGNING_KEY"):
+        raise ConfigError(f"MCP_JWT_SIGNING_KEY is required with {ISSUER_ENV} (no client secret to derive it from)")
 
 
 def community_settings(environ: Mapping[str, str] | None = None) -> Settings:
