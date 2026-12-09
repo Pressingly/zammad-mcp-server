@@ -44,6 +44,7 @@ from zammad_mcp.credentials import api_key_mount
 from zammad_mcp.credentials.header import API_KEY_MOUNT_PATH
 from zammad_mcp.platform.cognito import ZammadCognitoProvider
 from zammad_mcp.platform.credentials import MintedCredentialProvider, platform_tier_resolver
+from zammad_mcp.platform.issuer import ZammadIssuerProvider
 from zammad_mcp.platform.mint import (
     CACHE_SALT,
     MIN_EDGE_SECRET_LENGTH,
@@ -83,7 +84,21 @@ def build_cognito_provider(platform: PlatformSettings, oauth_storage: AsyncKeyVa
     Cognito user pools ignore RFC 8707 resource indicators, and forwarding
     ``resource`` on ``/authorize`` without echoing it on ``/token`` makes
     Cognito answer ``invalid_grant``, hence ``forward_resource=False``.
+
+    FOSS-891: with ``OIDC_ISSUER_URL`` the same provider is built against that issuer, as a public PKCE client.
     """
+    if platform.issuer_url:
+        return ZammadIssuerProvider(
+            issuer=platform.issuer_url,
+            client_id=platform.client_id,
+            base_url=platform.base_url,
+            redirect_path=CALLBACK_PATH,
+            allowed_client_redirect_uris=platform.redirect_allowlist,
+            client_storage=oauth_storage,
+            jwt_signing_key=platform.jwt_signing_key or None,
+            fastmcp_access_token_expiry_seconds=platform.access_token_ttl_seconds,
+            fallback_refresh_token_expiry_seconds=REFRESH_TOKEN_FALLBACK_SECONDS,
+        )
     provider = ZammadCognitoProvider(
         user_pool_id=platform.user_pool_id,
         aws_region=platform.aws_region,
@@ -249,10 +264,9 @@ def configure_logging(level: str) -> None:
 
 def _log_startup(settings: Settings, platform: PlatformSettings) -> None:
     logger.info(
-        "platform mode: pool=%s region=%s client_id=%s base_url=%s scopes=%s redirect_allowlist=%s secret=%s "
-        "storage=%s zammad_internal=%s zammad_public=%s",
-        platform.user_pool_id,
-        platform.aws_region,
+        "platform mode: upstream=%s client_id=%s base_url=%s scopes=%s redirect_allowlist=%s secret=%s "
+        "storage=%s zammad_internal=%s zammad_public=%s email_domain=%s",
+        platform.issuer_url or f"cognito pool={platform.user_pool_id} region={platform.aws_region}",
         platform.client_id,
         platform.base_url,
         list(platform.scopes),
@@ -261,6 +275,7 @@ def _log_startup(settings: Settings, platform: PlatformSettings) -> None:
         "valkey" if platform.storage_url else "memory",
         settings.zammad_url,
         settings.browser_url,
+        platform.default_email_domain or "<none: real email addresses only>",
     )
     if platform.redirect_allowlist is None:
         logger.warning(
