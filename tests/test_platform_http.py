@@ -304,6 +304,9 @@ def test_payload_loggers_never_drop_below_info_or_the_configured_level(restore_l
         payload_logger = logging.getLogger(name)
         assert payload_logger.getEffectiveLevel() == floor
         assert not payload_logger.isEnabledFor(logging.DEBUG)
+    root = logging.getLogger()
+    assert root.level == max(logging.getLevelNamesMapping()[configured], logging.WARNING)
+    assert sum(isinstance(handler.formatter, platform_http.JSONFormatter) for handler in root.handlers) == 1
 
 
 @pytest.fixture

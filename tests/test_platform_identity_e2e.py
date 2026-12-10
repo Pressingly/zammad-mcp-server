@@ -229,9 +229,19 @@ async def test_debug_logs_never_carry_tool_arguments_tokens_or_emails(server, za
             await rpc(client, bearer, "tools/call", {"name": "search_tickets", "arguments": {"query": marker}})
             invalid = {"name": "create_ticket", "arguments": {"body": marker, "customer": "cara@example.com"}}
             refused = await rpc(client, bearer, "tools/call", invalid)
+            encoded = {"name": "add_ticket_note", "arguments": json.dumps({"ticket_id": 4, "body": marker})}
+            malformed = await client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": encoded},
+                headers={**MCP_HEADERS, "Authorization": f"Bearer {bearer}"},
+            )
 
     logged = stream.getvalue()
     assert refused["isError"] is True
+    assert "Invalid request parameters" in malformed.text
+    assert (
+        '"logger": "root", "message": "Failed to validate request: 30 validation errors for ClientRequest"}' in logged
+    )
     assert '"level": "DEBUG"' in logged
     assert '\\"method\\": \\"tools/call\\"' in logged
     assert "Invalid arguments for tool 'create_ticket': missing_argument at title" in logged

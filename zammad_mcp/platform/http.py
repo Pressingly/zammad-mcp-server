@@ -280,20 +280,34 @@ def configure_logging(level: str, redactions: Mapping[str, str] | None = None) -
 
     FOSS-560: ``PAYLOAD_LOGGERS`` never drop below INFO, because at DEBUG FastMCP
     writes every tool call's arguments (ticket notes, user-written text) there,
-    and each handler strips the arguments FastMCP prints when a call fails validation.
+    and each handler strips the arguments printed when a call fails validation.
+    The root logger gets the same handler at WARNING, so library warnings (the
+    mcp library's invalid-request line) never fall through to ``basicConfig``.
     """
     for name in LOGGERS:
         target = logging.getLogger(name)
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(JSONFormatter(redactions))
-        handler.addFilter(ToolArgumentFilter())
-        target.handlers = [handler]
+        target.handlers = [_json_handler(redactions)]
         target.setLevel(level)
         target.propagate = False
     logging.getLogger(AUDIT_LOGGER).setLevel(logging.INFO)
+    _route_root_warnings(level, redactions)
     payload_floor = max(logging.getLevelNamesMapping()[level], logging.INFO)
     for name in PAYLOAD_LOGGERS:
         logging.getLogger(name).setLevel(payload_floor)
+
+
+def _route_root_warnings(level: str, redactions: Mapping[str, str] | None) -> None:
+    root = logging.getLogger()
+    others = [handler for handler in root.handlers if not isinstance(handler.formatter, JSONFormatter)]
+    root.handlers = [*others, _json_handler(redactions)]
+    root.setLevel(max(logging.getLevelNamesMapping()[level], logging.WARNING))
+
+
+def _json_handler(redactions: Mapping[str, str] | None) -> logging.Handler:
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(JSONFormatter(redactions))
+    handler.addFilter(ToolArgumentFilter())
+    return handler
 
 
 def _presence(value: str | None) -> str:

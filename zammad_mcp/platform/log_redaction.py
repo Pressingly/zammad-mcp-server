@@ -6,6 +6,8 @@ per-call line (pinned in ``configure_logging``), FastMCP prints arguments at
 any level when a call fails validation: ``fastmcp.server.server`` warns with
 pydantic's error list, whose ``input`` is the argument dict, and the structured
 logging middleware logs ``str(error)``, which repeats it as ``input_value``.
+The mcp library also warns on the root logger with the pydantic text of a
+request that is not valid JSON-RPC, such as arguments sent as a string.
 """
 
 from __future__ import annotations
@@ -19,7 +21,10 @@ from fastmcp.server.middleware.middleware import MiddlewareContext
 
 INVALID_ARGUMENTS_LOGGER = "fastmcp.server.server"
 INVALID_ARGUMENTS_MESSAGE = "Invalid arguments for tool %r: %s"
+INVALID_REQUEST_PREFIX = "Failed to validate request:"
 WITHHELD = "details withheld"
+UNEXPECTED_ARGUMENT = "<unexpected argument>"
+CLIENT_NAMED_ERRORS = frozenset({"unexpected_keyword_argument", "extra_forbidden"})
 
 
 def describe_validation_errors(detail: object) -> str:
@@ -31,8 +36,12 @@ def describe_validation_errors(detail: object) -> str:
 
 
 def _describe(error: Mapping[str, Any]) -> str:
-    location = ".".join(str(part) for part in error.get("loc", ()))
-    return f"{error.get('type', 'error')} at {location or '<arguments>'}"
+    """Only the top-level parameter: deeper keys, and unexpected argument names, are chosen by the client."""
+    kind = error.get("type", "error")
+    if kind in CLIENT_NAMED_ERRORS:
+        return f"{kind} at {UNEXPECTED_ARGUMENT}"
+    location = error.get("loc") or ("<arguments>",)
+    return f"{kind} at {location[0]}"
 
 
 def _is_invalid_arguments(record: logging.LogRecord) -> bool:
@@ -44,14 +53,24 @@ def _is_invalid_arguments(record: logging.LogRecord) -> bool:
     )
 
 
+def _is_invalid_request(record: logging.LogRecord) -> bool:
+    return isinstance(record.msg, str) and record.msg.startswith(INVALID_REQUEST_PREFIX)
+
+
+def _replaced(record: logging.LogRecord, **changes: Any) -> logging.LogRecord:
+    return logging.makeLogRecord({**record.__dict__, **changes})
+
+
 class ToolArgumentFilter(logging.Filter):
-    """Replaces the argument dump in FastMCP's invalid-arguments warning with error types and locations."""
+    """Cuts tool arguments out of the validation-failure lines of FastMCP and the mcp library."""
 
     def filter(self, record: logging.LogRecord) -> logging.LogRecord:
-        if not _is_invalid_arguments(record):
-            return record
-        tool, detail = record.args
-        return logging.makeLogRecord({**record.__dict__, "args": (tool, describe_validation_errors(detail))})
+        if _is_invalid_arguments(record):
+            tool, detail = record.args
+            return _replaced(record, args=(tool, describe_validation_errors(detail)))
+        if _is_invalid_request(record):
+            return _replaced(record, msg=record.getMessage().splitlines()[0], args=None)
+        return record
 
 
 class ErrorTypeLoggingMiddleware(StructuredLoggingMiddleware):

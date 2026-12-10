@@ -10,6 +10,8 @@ from fastmcp.server.middleware.middleware import MiddlewareContext
 from zammad_mcp.platform.log_redaction import (
     INVALID_ARGUMENTS_LOGGER,
     INVALID_ARGUMENTS_MESSAGE,
+    INVALID_REQUEST_PREFIX,
+    UNEXPECTED_ARGUMENT,
     WITHHELD,
     ErrorTypeLoggingMiddleware,
     ToolArgumentFilter,
@@ -31,10 +33,19 @@ def record(name: str, msg: str, args: tuple) -> logging.LogRecord:
                 {"type": "missing_argument", "loc": ("ticket_id",), "input": {"body": SECRET}},
                 {"type": "string_type", "loc": ("article", 0, "body"), "input": 7},
             ],
-            "missing_argument at ticket_id; string_type at article.0.body",
+            "missing_argument at ticket_id; string_type at article",
         ),
         ([{"type": "missing", "loc": (), "input": SECRET}], "missing at <arguments>"),
         ([{"input": SECRET}], "error at <arguments>"),
+        (
+            [{"type": "unexpected_keyword_argument", "loc": (SECRET,), "input": SECRET}],
+            f"unexpected_keyword_argument at {UNEXPECTED_ARGUMENT}",
+        ),
+        (
+            [{"type": "extra_forbidden", "loc": ("fields", SECRET), "input": 1}],
+            f"extra_forbidden at {UNEXPECTED_ARGUMENT}",
+        ),
+        ([{"type": "string_type", "loc": ("fields", SECRET), "input": 1}], "string_type at fields"),
         (f"1 validation error input_value={SECRET}", WITHHELD),
         ([], WITHHELD),
         (["not a mapping"], WITHHELD),
@@ -56,6 +67,17 @@ def test_the_invalid_arguments_warning_keeps_the_tool_and_drops_the_arguments():
 
     assert redacted.getMessage() == "Invalid arguments for tool 'add_ticket_note': missing_argument at ticket_id"
     assert SECRET in original.getMessage()
+
+
+def test_the_invalid_request_warning_keeps_only_its_first_line():
+    text = (
+        f"{INVALID_REQUEST_PREFIX} 1 validation error for ClientRequest\n"
+        f"params.arguments\n  Input should be a valid dictionary [type=dict_type, input_value='{SECRET}']"
+    )
+
+    redacted = ToolArgumentFilter().filter(record("root", text, ()))
+
+    assert redacted.getMessage() == f"{INVALID_REQUEST_PREFIX} 1 validation error for ClientRequest"
 
 
 @pytest.mark.parametrize(
