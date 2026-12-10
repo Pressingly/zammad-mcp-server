@@ -12,6 +12,10 @@ action here that leaves Zammad, so it takes two calls:
    checks that the echoed ``to`` and ``subject`` match the preview, and posts
    one ``email`` article. Zammad delivers it in the background.
 
+Both steps first check that the caller has agent change access to the
+ticket: without it Zammad 7.3.1 saves the article as a public customer note
+and sends no email, so the preview would promise a send that never happens.
+
 ``to`` defaults to the ticket customer's email. A recipient is a
 *participant* of the ticket when it is:
 
@@ -52,6 +56,7 @@ from zammad_mcp.client.http import accepted_but_unreadable, never_sent, outcome_
 from zammad_mcp.client.models import Article, EmailAddress, Group, Ticket, User
 from zammad_mcp.confirmations import ConfirmationError
 from zammad_mcp.tiers import Tier
+from zammad_mcp.tools.access import customer_access_only, has_agent_change_access
 from zammad_mcp.tools.context import IRREVERSIBLE, PREPARE, ToolContext, ZammadSession, as_list, tier_error
 
 MODULE = "email_replies"
@@ -290,6 +295,17 @@ def reply_article(payload: dict[str, Any]) -> dict[str, Any]:
     return article
 
 
+async def require_agent_access(session: ZammadSession, ticket_id: int) -> None:
+    if not await has_agent_change_access(session, ticket_id):
+        raise EmailReplyError(
+            f"{customer_access_only(ticket_id)} and would save the reply as a public note without sending an email"
+        )
+
+
+def sent_as_agent_email(article: Article) -> bool:
+    return article.type == "email" and article.sender == "Agent"
+
+
 def echo_matches(payload: dict[str, Any], to: list[str], subject: str) -> bool:
     try:
         echoed = normalize_recipients(to)
@@ -297,6 +313,11 @@ def echo_matches(payload: dict[str, Any], to: list[str], subject: str) -> bool:
         return False
     return sorted(echoed) == sorted(payload["to"]) and subject.strip() == payload["subject"]
 
+
+NOT_SENT_AS_EMAIL = (
+    "Error: Zammad saved the reply as a public note on the ticket instead of an email, so nothing was sent; the "
+    "customer can read the note in the ticket. Tell the user"
+)
 
 SENT_UNREADABLE = (
     "Error: Zammad accepted the email reply, so it is queued, but its answer could not be read. Check the "
@@ -358,6 +379,7 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
             if session.lacks(Tier.AGENT):
                 return tier_error(Tier.AGENT, session.tier)
             clean_subject = check_subject(subject)
+            await require_agent_access(session, ticket_id)
             mailbox = await preflight(session, ticket_id)
             system = await system_addresses(session, mailbox)
             articles = await ticket_articles(session, ticket_id)
@@ -437,6 +459,12 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
                 "spent; prepare the reply again"
             )
         try:
+            await require_agent_access(session, payload["ticket_id"])
+        except EmailReplyError as error:
+            return f"Error: {error}; nothing was sent and the confirmation is spent"
+        except ZammadError as error:
+            return f"{to_tool_error(error)}; the reply was not sent, prepare it again"
+        try:
             response = await session.post("/ticket_articles", reply_article(payload))
         except ZammadError as error:
             if not accepted_but_unreadable(error):
@@ -449,6 +477,8 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
             write_audit(identity, payload, "unknown")
             return SENT_UNREADABLE
         write_audit(identity, payload, created.id)
+        if not sent_as_agent_email(created):
+            return NOT_SENT_AS_EMAIL
         return {
             "article_id": created.id,
             "ticket_id": payload["ticket_id"],

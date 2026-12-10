@@ -76,6 +76,11 @@ class FakeZammad(RecordingTransport):
         self.on("GET", "/users/me", json=me or AGENT_ME)
         for role_id, role in ROLES.items():
             self.on("GET", f"/roles/{role_id}", json=role)
+        self.on("POST", "/tickets/mass_update", json={"ticket_ids": [4], "assets": {}})
+
+    def customer_access_only(self) -> FakeZammad:
+        """Zammad 6.1+ refusing agent change access on every ticket, as for a ticket the caller reaches as customer."""
+        return self.on("POST", "/tickets/mass_update", status=422, json={"error": True, "ticket_id": 4})
 
     def on(self, method: str, path: str, *, json: Any = None, status: int = 200, handler: Handler | None = None):
         self.routes[(method, f"/api/v1{path}")] = handler or httpx.Response(status, json=json)
