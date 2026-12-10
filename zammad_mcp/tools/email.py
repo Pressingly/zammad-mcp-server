@@ -56,7 +56,7 @@ from zammad_mcp.client.http import accepted_but_unreadable, never_sent, outcome_
 from zammad_mcp.client.models import Article, EmailAddress, Group, Ticket, User
 from zammad_mcp.confirmations import ConfirmationError
 from zammad_mcp.tiers import Tier
-from zammad_mcp.tools.access import customer_access_only, has_agent_change_access
+from zammad_mcp.tools.access import has_agent_change_access, no_agent_access
 from zammad_mcp.tools.context import IRREVERSIBLE, PREPARE, ToolContext, ZammadSession, as_list, tier_error
 
 MODULE = "email_replies"
@@ -298,12 +298,13 @@ def reply_article(payload: dict[str, Any]) -> dict[str, Any]:
 async def require_agent_access(session: ZammadSession, ticket_id: int) -> None:
     if not await has_agent_change_access(session, ticket_id):
         raise EmailReplyError(
-            f"{customer_access_only(ticket_id)} and would save the reply as a public note without sending an email"
+            f"{no_agent_access(ticket_id)}, and it would save the reply as a public note without sending an email"
         )
 
 
-def sent_as_agent_email(article: Article) -> bool:
-    return article.type == "email" and article.sender == "Agent"
+def saved_as_customer_note(article: Article) -> bool:
+    """Zammad named a type or sender other than an agent email; a missing field proves nothing."""
+    return article.type not in (None, "email") or article.sender not in (None, "Agent")
 
 
 def echo_matches(payload: dict[str, Any], to: list[str], subject: str) -> bool:
@@ -337,9 +338,10 @@ def send_failure(error: ZammadError) -> str:
     return to_tool_error(error)
 
 
-def write_audit(identity: str, payload: dict[str, Any], article_id: int | str) -> None:
+def write_audit(identity: str, payload: dict[str, Any], article_id: int | str, *, event: str = "queued") -> None:
     audit.warning(
-        "email_reply queued identity=%s ticket_id=%s article_id=%s recipients=%d attachments=%d",
+        "email_reply %s identity=%s ticket_id=%s article_id=%s recipients=%d attachments=%d",
+        event,
         identity,
         payload["ticket_id"],
         article_id,
@@ -476,9 +478,10 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
         except ZammadError:
             write_audit(identity, payload, "unknown")
             return SENT_UNREADABLE
-        write_audit(identity, payload, created.id)
-        if not sent_as_agent_email(created):
+        if saved_as_customer_note(created):
+            write_audit(identity, payload, created.id, event="saved_as_note")
             return NOT_SENT_AS_EMAIL
+        write_audit(identity, payload, created.id)
         return {
             "article_id": created.id,
             "ticket_id": payload["ticket_id"],

@@ -13,7 +13,7 @@ from zammad_mcp.client.pagination import PageRequest, page_from_response, pagina
 from zammad_mcp.client.text import is_ascii_digits
 from zammad_mcp.shaping import UNTRUSTED_NOTICE, shape_article, shape_ticket, untrusted_field
 from zammad_mcp.tiers import Tier
-from zammad_mcp.tools.access import customer_access_only, has_agent_change_access
+from zammad_mcp.tools.access import has_agent_change_access, no_agent_access
 from zammad_mcp.tools.context import (
     CREATE,
     OVERWRITE,
@@ -309,7 +309,7 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
                     return refusal
                 if not await has_agent_change_access(session, ticket_id):
                     return (
-                        f"Error: {customer_access_only(ticket_id)} and would ignore {', '.join(agent_fields)}; "
+                        f"Error: {no_agent_access(ticket_id)}, and it would ignore {', '.join(agent_fields)}; "
                         "nothing was changed. Only title and state can be changed on this ticket"
                     )
             return shape_ticket(Ticket.parse(await session.put(f"/tickets/{ticket_id}", changes, EXPAND)), links)

@@ -401,8 +401,8 @@ async def test_agent_internal_note_is_refused_on_a_ticket_reached_only_as_custom
     fake.customer_access_only()
     shaped = await data(settings, fake, "add_ticket_note", {"ticket_id": 4, "body": "secret", "internal": True})
     assert shaped == (
-        "Error: you reach ticket 4 only as a customer (your Zammad role has no change access to its group), so "
-        "Zammad treats you as its customer there and would make this internal note public; nothing was posted. "
+        "Error: your Zammad role has no agent change access to ticket 4's group, so Zammad treats you as a "
+        "customer there at most, and it would make this internal note public; nothing was posted. "
         "Pass internal=false only if the customer may read it"
     )
     assert fake.calls("POST", "/ticket_articles") == []
@@ -425,7 +425,7 @@ async def test_customer_note_needs_no_access_check(settings, customer_fake):
 async def test_unknown_role_internal_note_is_checked_too(settings):
     fake = unknown_role_fake().customer_access_only()
     shaped = await data(settings, fake, "add_ticket_note", {"ticket_id": 4, "body": "x"})
-    assert shaped.startswith("Error: you reach ticket 4 only as a customer")
+    assert shaped.startswith("Error: your Zammad role has no agent change access to ticket 4's group")
     assert fake.calls("POST", "/ticket_articles") == []
 
 
@@ -829,8 +829,8 @@ async def test_agent_fields_are_refused_on_a_ticket_reached_only_as_customer(set
     args = {"ticket_id": 4, "title": "New", "priority": "3 high", "pending_time": "2026-12-24T09:00:00Z"}
     shaped = await data(settings, fake, "update_ticket", args)
     assert shaped == (
-        "Error: you reach ticket 4 only as a customer (your Zammad role has no change access to its group), so "
-        "Zammad treats you as its customer there and would ignore priority, pending_time; nothing was changed. "
+        "Error: your Zammad role has no agent change access to ticket 4's group, so Zammad treats you as a "
+        "customer there at most, and it would ignore priority, pending_time; nothing was changed. "
         "Only title and state can be changed on this ticket"
     )
     assert fake.calls("PUT", "/tickets/4") == []

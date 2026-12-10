@@ -300,8 +300,8 @@ async def test_prepare_never_writes_to_zammad(email_settings, zammad):
 # --- per-ticket agent access (Zammad 7.3.1 saves the article as a public customer note without it) ---
 
 CUSTOMER_ONLY = (
-    "you reach ticket 4 only as a customer (your Zammad role has no change access to its group), so Zammad "
-    "treats you as its customer there and would save the reply as a public note without sending an email"
+    "your Zammad role has no agent change access to ticket 4's group, so Zammad treats you as a customer there "
+    "at most, and it would save the reply as a public note without sending an email"
 )
 
 
@@ -334,16 +334,21 @@ async def test_send_reports_a_failed_access_check_as_not_sent(email_settings, za
 
 @pytest.mark.parametrize(
     "created",
-    [
-        {**CREATED, "type": "note", "sender": "Customer"},
-        {**CREATED, "sender": "Customer"},
-        {"id": 50, "ticket_id": 4},
-    ],
+    [{**CREATED, "type": "note", "sender": "Customer"}, {**CREATED, "sender": "Customer"}, {**CREATED, "type": "web"}],
 )
-async def test_send_does_not_claim_an_email_zammad_saved_as_a_note(email_settings, zammad, created):
+async def test_send_does_not_claim_an_email_zammad_saved_as_a_note(email_settings, zammad, created, caplog):
+    caplog.set_level(logging.INFO, logger="zammad_mcp.audit")
     zammad.on("POST", "/ticket_articles", status=201, json=created)
     _, sent = await prepare_then_send(email_settings, zammad, PREPARED)
     assert sent == email_tools.NOT_SENT_AS_EMAIL
+    (line,) = audit_lines(caplog)
+    assert line.startswith("email_reply saved_as_note ")
+
+
+async def test_send_without_type_or_sender_in_the_answer_still_reports_queued(email_settings, zammad):
+    zammad.on("POST", "/ticket_articles", status=201, json={"id": 50, "ticket_id": 4})
+    _, sent = await prepare_then_send(email_settings, zammad, PREPARED)
+    assert sent["status"] == "queued"
 
 
 async def test_explicit_recipients_are_normalized_deduplicated_and_flagged(email_settings, zammad):

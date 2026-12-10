@@ -172,13 +172,14 @@ case-insensitive substring match with no field syntax or ranking; use the `searc
 
 Zammad 7.3.1 decides per ticket whether a caller writes as an agent: `ticket.agent` plus change access to the
 ticket's group. Everyone else, customers and agents who reach the ticket only as its customer or through a shared
-organization, is treated as the ticket's customer, and Zammad answers success while it keeps only `title` and
-`state` from a ticket update and saves every new article as a public customer note. Older versions decided this
-from the `ticket.agent` permission alone. This server refuses what would be dropped instead of reporting success,
+organization, is treated as the ticket's customer, and Zammad answers success while it keeps only `title`, `state`
+and non-internal custom attributes from a ticket update and saves every new article as a public customer note.
+Older versions decided this from the `ticket.agent` permission alone (customers were already forced to public
+notes, but could set the priority and pending time). This server refuses what would be dropped instead of reporting success,
 so it behaves the same against both:
 
 - `update_ticket` refuses `priority`, `group`, `owner_id` and `pending_time` from customers (and from a caller
-  whose role cannot be read) before calling Zammad. For agents it first checks change access to that ticket and
+  whose role cannot be read) before calling Zammad, on every Zammad version. For agents it first checks change access to that ticket and
   refuses the whole update without it. Title and state need no check.
 - `add_ticket_note` checks an agent's change access before an internal note and refuses it without that access,
   because Zammad would make it public. Public notes need no check. If Zammad still saves an internal note as public,

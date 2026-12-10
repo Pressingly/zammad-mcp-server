@@ -38,8 +38,8 @@ async def has_agent_change_access(session: ZammadSession, ticket_id: int) -> boo
     return True
 
 
-def customer_access_only(ticket_id: int) -> str:
+def no_agent_access(ticket_id: int) -> str:
     return (
-        f"you reach ticket {ticket_id} only as a customer (your Zammad role has no change access to its group), "
-        "so Zammad treats you as its customer there"
+        f"your Zammad role has no agent change access to ticket {ticket_id}'s group, so Zammad treats you as a "
+        "customer there at most"
     )

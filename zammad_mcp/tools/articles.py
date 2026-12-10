@@ -12,7 +12,7 @@ from zammad_mcp.client.models import Article
 from zammad_mcp.client.pagination import PageRequest, paginate_locally
 from zammad_mcp.shaping import MAX_BODY_CHARS, UNTRUSTED_NOTICE, shape_article
 from zammad_mcp.tiers import Tier
-from zammad_mcp.tools.access import customer_access_only, has_agent_change_access
+from zammad_mcp.tools.access import has_agent_change_access, no_agent_access
 from zammad_mcp.tools.context import CREATE, READ, ToolContext, as_list
 
 MODULE = "articles"
@@ -89,7 +89,7 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
             wants_internal = not is_customer and internal is not False
             if wants_internal and not await has_agent_change_access(session, ticket_id):
                 return (
-                    f"Error: {customer_access_only(ticket_id)} and would make this internal note public; nothing "
+                    f"Error: {no_agent_access(ticket_id)}, and it would make this internal note public; nothing "
                     "was posted. Pass internal=false only if the customer may read it"
                 )
             payload: dict[str, Any] = {
