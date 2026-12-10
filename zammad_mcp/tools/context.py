@@ -39,6 +39,10 @@ class ZammadSession:
             "POST", path, token=self.credential.token, params=params, json=body, retry_safe=True
         )
 
+    async def probe(self, path: str, body: dict[str, Any]) -> Any:
+        """A POST that changes nothing, so it is retried like a read."""
+        return await self.client.request("POST", path, token=self.credential.token, json=body, retry_safe=True)
+
     async def post(self, path: str, body: dict[str, Any], params: dict[str, Any] | None = None) -> Any:
         return await self.client.request("POST", path, token=self.credential.token, params=params, json=body)
 

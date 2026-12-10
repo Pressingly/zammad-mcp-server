@@ -403,7 +403,7 @@ async def test_agent_internal_note_is_refused_on_a_ticket_reached_only_as_custom
     assert shaped == (
         "Error: your Zammad role has no agent change access to ticket 4's group, so Zammad treats you as a "
         "customer there at most, and it would make this internal note public; nothing was posted. "
-        "Pass internal=false only if the customer may read it"
+        "Only a public note (internal=false) can be posted here, if any"
     )
     assert fake.calls("POST", "/ticket_articles") == []
 
@@ -831,9 +831,23 @@ async def test_agent_fields_are_refused_on_a_ticket_reached_only_as_customer(set
     assert shaped == (
         "Error: your Zammad role has no agent change access to ticket 4's group, so Zammad treats you as a "
         "customer there at most, and it would ignore priority, pending_time; nothing was changed. "
-        "Only title and state can be changed on this ticket"
+        "At most title and state can be changed on this ticket"
     )
     assert fake.calls("PUT", "/tickets/4") == []
+
+
+async def test_access_check_is_retried_like_a_read(settings, fake):
+    attempts = []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        attempts.append(request)
+        return httpx.Response(503 if len(attempts) == 1 else 200, json={"ticket_ids": [4], "assets": {}})
+
+    fake.on("POST", "/tickets/mass_update", handler=flaky)
+    fake.on("PUT", "/tickets/4", json={**TICKET, "priority": "3 high"})
+    shaped = await data(settings, fake, "update_ticket", {"ticket_id": 4, "priority": "3 high"})
+    assert shaped["priority"] == "3 high"
+    assert len(attempts) == 2
 
 
 async def test_agent_update_reports_a_failed_access_check(settings, fake):

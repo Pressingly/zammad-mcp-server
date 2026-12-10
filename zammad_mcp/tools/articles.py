@@ -90,7 +90,7 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
             if wants_internal and not await has_agent_change_access(session, ticket_id):
                 return (
                     f"Error: {no_agent_access(ticket_id)}, and it would make this internal note public; nothing "
-                    "was posted. Pass internal=false only if the customer may read it"
+                    "was posted. Only a public note (internal=false) can be posted here, if any"
                 )
             payload: dict[str, Any] = {
                 "ticket_id": ticket_id,

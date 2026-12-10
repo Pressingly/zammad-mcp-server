@@ -32,7 +32,7 @@ async def has_agent_change_access(session: ZammadSession, ticket_id: int) -> boo
     changes nothing. Any other failure is raised for the tool to report.
     """
     try:
-        await session.post(PROBE_PATH, {"ticket_ids": [ticket_id]})
+        await session.probe(PROBE_PATH, {"ticket_ids": [ticket_id]})
     except UnprocessableError:
         return False
     return True

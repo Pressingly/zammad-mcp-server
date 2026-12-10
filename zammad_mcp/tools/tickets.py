@@ -310,7 +310,7 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
                 if not await has_agent_change_access(session, ticket_id):
                     return (
                         f"Error: {no_agent_access(ticket_id)}, and it would ignore {', '.join(agent_fields)}; "
-                        "nothing was changed. Only title and state can be changed on this ticket"
+                        "nothing was changed. At most title and state can be changed on this ticket"
                     )
             return shape_ticket(Ticket.parse(await session.put(f"/tickets/{ticket_id}", changes, EXPAND)), links)
         except ZammadError as error:
