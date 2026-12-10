@@ -150,7 +150,7 @@ ignored.
 | `search_knowledge_base` | all | Knowledge base answers with a snippet; customers find published answers only |
 | `get_kb_answer` | all | One knowledge base answer, every translation's title and plain-text body |
 | `create_ticket` | all | A new ticket with a first public message; agents name the customer |
-| `update_ticket` | all | Title, state, priority, group, owner or pending time |
+| `update_ticket` | all | Title and state; agents also priority, group, owner or pending time |
 | `add_ticket_note` | all | Agents: an internal note by default; customers: a public reply. Never sends email |
 | `search_users` | agents | Users by name, login, email or phone |
 | `search_organizations` | agents | Organizations by name or domain |
@@ -167,6 +167,29 @@ The "Who" column is a convenience: Zammad still decides what each token may do. 
 `ticket.*` permission (for example an Admin-only account) report tier `none`. Article bodies are
 cut to 4000 characters with a `truncated` flag and a hint. Search on a Zammad without Elasticsearch is a
 case-insensitive substring match with no field syntax or ranking; use the `search_tickets` filters to narrow it.
+
+### Customer access on a ticket
+
+Zammad 7.3.1 decides per ticket whether a caller writes as an agent: `ticket.agent` plus change access to the
+ticket's group. Everyone else, customers and agents who reach the ticket only as its customer or through a shared
+organization, is treated as the ticket's customer, and Zammad answers success while it keeps only `title`, `state`
+and non-internal custom attributes from a ticket update and saves every new article as a public customer note.
+Older versions decided this from the `ticket.agent` permission alone (customers were already forced to public
+notes, but could set the priority and pending time, and on 6.x the group). This server refuses what would be dropped instead of reporting success,
+so it behaves the same against both:
+
+- `update_ticket` refuses `priority`, `group`, `owner_id` and `pending_time` from customers (and from a caller
+  whose role cannot be read) before calling Zammad, on every Zammad version. For agents it first checks change access to that ticket and
+  refuses the whole update without it. Title and state need no check.
+- `add_ticket_note` checks an agent's change access before an internal note and refuses it without that access,
+  because Zammad would make it public. Public notes need no check. If Zammad still saves an internal note as public,
+  the result carries a `warning`.
+- `prepare_email_reply` and `send_email_reply` check change access too, because Zammad would save the reply as a
+  public note and send no email. `send_email_reply` also returns an error if Zammad reports the created article as
+  a non-email type or a non-Agent sender (an answer without those fields counts as queued, to avoid a double send).
+- The check is `POST /tickets/mass_update` with only `ticket_ids`: Zammad (6.1 and later) authorizes agent change
+  access on the ticket and answers 422 without it, and with no attributes and no article it changes nothing. It costs
+  one extra request per checked write.
 
 ### Two-step tools
 
@@ -187,7 +210,8 @@ fields (`to` and `subject` for email, `macro_id` and `ticket_ids` for macros), a
 Email replies:
 
 - `prepare_email_reply` fails clearly when the ticket's group has no outgoing email address, or the address has no
-  active email channel (Zammad: Admin, Groups and Admin, Channels, Email).
+  active email channel (Zammad: Admin, Groups and Admin, Channels, Email), or when the caller has no change access
+  to the ticket (see [Customer access on a ticket](#customer-access-on-a-ticket)).
 - `to` defaults to the ticket customer's email.
 - A ticket's **participants** are:
   - the ticket customer's email;

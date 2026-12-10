@@ -292,7 +292,63 @@ async def test_prepare_then_send_posts_one_email_article_to_the_customer(email_s
 async def test_prepare_never_writes_to_zammad(email_settings, zammad):
     await prepare(email_settings, zammad)
     assert zammad.calls("POST", "/ticket_articles") == []
-    assert {request.method for request in zammad.requests} == {"GET"}
+    writes = [request for request in zammad.requests if request.method != "GET"]
+    assert [request.url.path for request in writes] == ["/api/v1/tickets/mass_update"]
+    assert zammad.last_json("POST", "/tickets/mass_update") == {"ticket_ids": [4]}
+
+
+# --- per-ticket agent access (Zammad 7.3.1 saves the article as a public customer note without it) ---
+
+CUSTOMER_ONLY = (
+    "your Zammad role has no agent change access to ticket 4's group, so Zammad treats you as a customer there "
+    "at most, and it would save the reply as a public note without sending an email"
+)
+
+
+async def test_prepare_refuses_a_ticket_the_agent_reaches_only_as_a_customer(email_settings, zammad):
+    zammad.customer_access_only()
+    assert await prepare(email_settings, zammad) == f"Error: {CUSTOMER_ONLY}"
+    assert zammad.calls("POST", "/ticket_articles") == []
+
+
+async def test_send_refuses_when_agent_access_is_gone_after_the_preview(email_settings, zammad):
+    async with Client(server.build_server(email_settings, transport=zammad)) as client:
+        preview = (await client.call_tool("prepare_email_reply", PREPARED)).data
+        zammad.customer_access_only()
+        sent = (await client.call_tool("send_email_reply", send_args(preview))).data
+        again = (await client.call_tool("send_email_reply", send_args(preview))).data
+    assert sent == f"Error: {CUSTOMER_ONLY}; nothing was sent and the confirmation is spent"
+    assert again.startswith("Error: ")
+    assert zammad.calls("POST", "/ticket_articles") == []
+
+
+async def test_send_reports_a_failed_access_check_as_not_sent(email_settings, zammad):
+    async with Client(server.build_server(email_settings, transport=zammad)) as client:
+        preview = (await client.call_tool("prepare_email_reply", PREPARED)).data
+        zammad.on("POST", "/tickets/mass_update", status=404, json={"error": "Not Found"})
+        sent = (await client.call_tool("send_email_reply", send_args(preview))).data
+    assert sent.startswith("Error: not found")
+    assert sent.endswith("; the reply was not sent, prepare it again")
+    assert zammad.calls("POST", "/ticket_articles") == []
+
+
+@pytest.mark.parametrize(
+    "created",
+    [{**CREATED, "type": "note", "sender": "Customer"}, {**CREATED, "sender": "Customer"}, {**CREATED, "type": "web"}],
+)
+async def test_send_does_not_claim_an_email_zammad_saved_as_a_note(email_settings, zammad, created, caplog):
+    caplog.set_level(logging.INFO, logger="zammad_mcp.audit")
+    zammad.on("POST", "/ticket_articles", status=201, json=created)
+    _, sent = await prepare_then_send(email_settings, zammad, PREPARED)
+    assert sent == email_tools.NOT_SENT_AS_EMAIL
+    (line,) = audit_lines(caplog)
+    assert line.startswith("email_reply saved_as_note ")
+
+
+async def test_send_without_type_or_sender_in_the_answer_still_reports_queued(email_settings, zammad):
+    zammad.on("POST", "/ticket_articles", status=201, json={"id": 50, "ticket_id": 4})
+    _, sent = await prepare_then_send(email_settings, zammad, PREPARED)
+    assert sent["status"] == "queued"
 
 
 async def test_explicit_recipients_are_normalized_deduplicated_and_flagged(email_settings, zammad):

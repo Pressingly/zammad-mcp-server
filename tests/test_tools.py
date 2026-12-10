@@ -390,6 +390,60 @@ async def test_customer_cannot_ask_for_an_internal_note(settings, customer_fake)
     assert customer_fake.calls("POST", "/ticket_articles") == []
 
 
+async def test_agent_internal_note_is_checked_against_the_ticket_first(settings, fake):
+    fake.on("POST", "/ticket_articles", status=201, json=article(10, internal=True))
+    shaped = await data(settings, fake, "add_ticket_note", {"ticket_id": 4, "body": "checked logs"})
+    assert fake.last_json("POST", "/tickets/mass_update") == {"ticket_ids": [4]}
+    assert "warning" not in shaped
+
+
+async def test_agent_internal_note_is_refused_on_a_ticket_reached_only_as_customer(settings, fake):
+    fake.customer_access_only()
+    shaped = await data(settings, fake, "add_ticket_note", {"ticket_id": 4, "body": "secret", "internal": True})
+    assert shaped == (
+        "Error: your Zammad role has no agent change access to ticket 4's group, so Zammad treats you as a "
+        "customer there at most, and it would make this internal note public; nothing was posted. "
+        "Only a public note (internal=false) can be posted here, if any"
+    )
+    assert fake.calls("POST", "/ticket_articles") == []
+
+
+async def test_agent_public_note_needs_no_access_check(settings, fake):
+    fake.customer_access_only()
+    fake.on("POST", "/ticket_articles", status=201, json=article(10, sender="Customer"))
+    shaped = await data(settings, fake, "add_ticket_note", {"ticket_id": 4, "body": "hi", "internal": False})
+    assert shaped["id"] == 10
+    assert fake.calls("POST", "/tickets/mass_update") == []
+
+
+async def test_customer_note_needs_no_access_check(settings, customer_fake):
+    customer_fake.on("POST", "/ticket_articles", status=201, json=article(11))
+    await data(settings, customer_fake, "add_ticket_note", {"ticket_id": 4, "body": "any news?"})
+    assert customer_fake.calls("POST", "/tickets/mass_update") == []
+
+
+async def test_unknown_role_internal_note_is_checked_too(settings):
+    fake = unknown_role_fake().customer_access_only()
+    shaped = await data(settings, fake, "add_ticket_note", {"ticket_id": 4, "body": "x"})
+    assert shaped.startswith("Error: your Zammad role has no agent change access to ticket 4's group")
+    assert fake.calls("POST", "/ticket_articles") == []
+
+
+async def test_internal_note_saved_as_public_carries_a_warning(settings, fake):
+    fake.on("POST", "/ticket_articles", status=201, json=article(10, internal=False, sender="Customer"))
+    shaped = await data(settings, fake, "add_ticket_note", {"ticket_id": 4, "body": "checked logs"})
+    assert shaped["warning"] == (
+        "Zammad saved this note as public, not internal, so the ticket's customer can read it; tell the user"
+    )
+
+
+async def test_internal_note_access_check_failure_posts_nothing(settings, fake):
+    fake.on("POST", "/tickets/mass_update", status=403, json={"error": "Not authorized"})
+    shaped = await data(settings, fake, "add_ticket_note", {"ticket_id": 4, "body": "x"})
+    assert shaped.startswith("Error: ")
+    assert fake.calls("POST", "/ticket_articles") == []
+
+
 async def test_add_ticket_note_is_not_retried_on_timeout(settings, fake):
     def timeout(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("slow", request=request)
@@ -704,16 +758,102 @@ async def test_unknown_role_can_still_create_a_plain_ticket(settings):
     assert not {"customer_id", "state", "priority"} & set(body)
 
 
-async def test_customer_cannot_assign_an_owner(settings, customer_fake):
-    shaped = await data(settings, customer_fake, "update_ticket", {"ticket_id": 4, "owner_id": 7})
-    assert shaped == "Error: only agents can assign an owner; your account is a customer"
+AGENT_ONLY_UPDATE_ARGS = [
+    {"owner_id": 7},
+    {"priority": "3 high"},
+    {"group": "Sales"},
+    {"pending_time": "2026-12-24T09:00:00Z"},
+    {"title": "kept", "priority": "3 high"},
+]
+AGENT_ONLY_UPDATE = "Error: only agents can change the priority, group, owner or pending time"
+
+
+@pytest.mark.parametrize("extra", AGENT_ONLY_UPDATE_ARGS)
+async def test_customer_cannot_send_fields_zammad_drops_for_customers(settings, customer_fake, extra):
+    shaped = await data(settings, customer_fake, "update_ticket", {"ticket_id": 4, **extra})
+    assert shaped == f"{AGENT_ONLY_UPDATE}; your account is a customer"
     assert customer_fake.calls("PUT", "/tickets/4") == []
+    assert customer_fake.calls("POST", "/tickets/mass_update") == []
 
 
-async def test_unknown_role_cannot_assign_an_owner(settings):
+@pytest.mark.parametrize("extra", AGENT_ONLY_UPDATE_ARGS)
+async def test_unknown_role_cannot_send_agent_only_update_fields(settings, extra):
     fake = unknown_role_fake()
+    shaped = await data(settings, fake, "update_ticket", {"ticket_id": 4, **extra})
+    assert shaped.startswith(f"{AGENT_ONLY_UPDATE}; your Zammad role could not be determined")
+    assert fake.calls("PUT", "/tickets/4") == []
+
+
+def customer_put(*, zammad_731: bool):
+    """``PUT /tickets/4`` for a customer: 7.3.1 keeps title and state only, 7.3.0 drops a short denylist."""
+    dropped_730 = {"group", "group_id", "owner", "owner_id", "customer", "customer_id", "organization", "preferences"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(request.content)
+        kept = (
+            {k: v for k, v in sent.items() if k in {"title", "state"}}
+            if zammad_731
+            else {k: v for k, v in sent.items() if k not in dropped_730}
+        )
+        return httpx.Response(200, json={**TICKET, **kept})
+
+    return handler
+
+
+@pytest.mark.parametrize("zammad_731", [False, True], ids=["zammad-7.3.0", "zammad-7.3.1"])
+async def test_customer_title_and_state_change_on_old_and_new_zammad(settings, customer_fake, zammad_731):
+    customer_fake.on("PUT", "/tickets/4", handler=customer_put(zammad_731=zammad_731))
+    shaped = await data(settings, customer_fake, "update_ticket", {"ticket_id": 4, "title": "New", "state": "closed"})
+    assert customer_fake.last_json("PUT", "/tickets/4") == {"title": "New", "state": "closed"}
+    assert unframed(shaped["title"]) == "New"
+    assert shaped["state"] == "closed"
+    assert customer_fake.calls("POST", "/tickets/mass_update") == []
+
+
+async def test_agent_title_and_state_change_skips_the_access_check(settings, fake):
+    fake.on("PUT", "/tickets/4", json={**TICKET, "state": "closed"})
+    await data(settings, fake, "update_ticket", {"ticket_id": 4, "title": "New", "state": "closed"})
+    assert fake.calls("POST", "/tickets/mass_update") == []
+
+
+async def test_agent_fields_are_checked_against_the_ticket_before_the_put(settings, fake):
+    fake.on("PUT", "/tickets/4", json={**TICKET, "priority": "3 high"})
+    shaped = await data(settings, fake, "update_ticket", {"ticket_id": 4, "priority": "3 high"})
+    assert fake.last_json("POST", "/tickets/mass_update") == {"ticket_ids": [4]}
+    assert fake.last_json("PUT", "/tickets/4") == {"priority": "3 high"}
+    assert shaped["priority"] == "3 high"
+
+
+async def test_agent_fields_are_refused_on_a_ticket_reached_only_as_customer(settings, fake):
+    fake.customer_access_only()
+    args = {"ticket_id": 4, "title": "New", "priority": "3 high", "pending_time": "2026-12-24T09:00:00Z"}
+    shaped = await data(settings, fake, "update_ticket", args)
+    assert shaped == (
+        "Error: your Zammad role has no agent change access to ticket 4's group, so Zammad treats you as a "
+        "customer there at most, and it would ignore priority, pending_time; nothing was changed. "
+        "At most title and state can be changed on this ticket"
+    )
+    assert fake.calls("PUT", "/tickets/4") == []
+
+
+async def test_access_check_is_retried_like_a_read(settings, fake):
+    attempts = []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        attempts.append(request)
+        return httpx.Response(503 if len(attempts) == 1 else 200, json={"ticket_ids": [4], "assets": {}})
+
+    fake.on("POST", "/tickets/mass_update", handler=flaky)
+    fake.on("PUT", "/tickets/4", json={**TICKET, "priority": "3 high"})
+    shaped = await data(settings, fake, "update_ticket", {"ticket_id": 4, "priority": "3 high"})
+    assert shaped["priority"] == "3 high"
+    assert len(attempts) == 2
+
+
+async def test_agent_update_reports_a_failed_access_check(settings, fake):
+    fake.on("POST", "/tickets/mass_update", status=404, json={"error": "Not Found"})
     shaped = await data(settings, fake, "update_ticket", {"ticket_id": 4, "owner_id": 7})
-    assert shaped.startswith("Error: only agents can assign an owner; your Zammad role could not be determined")
+    assert shaped.startswith("Error: not found")
     assert fake.calls("PUT", "/tickets/4") == []
 
 

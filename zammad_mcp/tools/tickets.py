@@ -13,6 +13,7 @@ from zammad_mcp.client.pagination import PageRequest, page_from_response, pagina
 from zammad_mcp.client.text import is_ascii_digits
 from zammad_mcp.shaping import UNTRUSTED_NOTICE, shape_article, shape_ticket, untrusted_field
 from zammad_mcp.tiers import Tier
+from zammad_mcp.tools.access import has_agent_change_access, no_agent_access
 from zammad_mcp.tools.context import (
     CREATE,
     OVERWRITE,
@@ -36,6 +37,8 @@ _FILTER_FIELDS = {
     "owner_id": "ticket.owner_id",
     "organization_id": "ticket.organization_id",
 }
+
+AGENT_ONLY_UPDATE_FIELDS = ("priority", "group", "owner_id", "pending_time")
 
 PageNumber = Annotated[int, Field(ge=1, description="1-based page number")]
 PerPage = Annotated[int, Field(ge=1, le=100, description="Results per page, at most 100")]
@@ -269,14 +272,20 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
         ticket_id: Annotated[int, Field(ge=1)],
         title: Annotated[str | None, Field(max_length=250)] = None,
         state: Annotated[str | None, Field(description="State name, from list_ticket_options")] = None,
-        priority: Annotated[str | None, Field(description="Priority name")] = None,
-        group: Annotated[str | None, Field(description="Group name")] = None,
+        priority: Annotated[str | None, Field(description="Priority name; agents only")] = None,
+        group: Annotated[str | None, Field(description="Group name; agents only")] = None,
         owner_id: Annotated[int | None, Field(description="Agent user id to assign; agents only")] = None,
         pending_time: Annotated[
-            str | None, Field(description="ISO 8601 time, required by 'pending reminder' and 'pending close'")
+            str | None,
+            Field(description="ISO 8601 time, required by 'pending reminder' and 'pending close'; agents only"),
         ] = None,
     ) -> dict[str, Any] | str:
-        """Change a ticket's fields. Only the fields you pass change; to write a message use add_ticket_note."""
+        """Change a ticket's fields. Only the fields you pass change; to write a message use add_ticket_note.
+
+        Customers can change only the title and state. Agents can change the
+        other fields only on tickets in groups where they have change access;
+        Zammad would ignore them elsewhere, so the call is refused instead.
+        """
         changes = {
             key: value
             for key, value in (
@@ -293,9 +302,16 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
             return "Error: pass at least one field to change"
         try:
             session = await context.session()
-            refusal = agent_only_refusal(session, "assign an owner") if owner_id is not None else None
-            if refusal:
-                return refusal
+            agent_fields = [name for name in AGENT_ONLY_UPDATE_FIELDS if name in changes]
+            if agent_fields:
+                refusal = agent_only_refusal(session, "change the priority, group, owner or pending time")
+                if refusal:
+                    return refusal
+                if not await has_agent_change_access(session, ticket_id):
+                    return (
+                        f"Error: {no_agent_access(ticket_id)}, and it would ignore {', '.join(agent_fields)}; "
+                        "nothing was changed. At most title and state can be changed on this ticket"
+                    )
             return shape_ticket(Ticket.parse(await session.put(f"/tickets/{ticket_id}", changes, EXPAND)), links)
         except ZammadError as error:
             return to_tool_error(error)
