@@ -78,8 +78,8 @@ def register(mcp: FastMCP, context: ToolContext) -> None:
 
         Agents add an internal note unless ``internal`` is false. Customers
         always add a public reply that agents see in the ticket. An internal
-        note is refused on a ticket the agent reaches only as a customer,
-        where Zammad would make it public.
+        note is refused on a ticket where the agent has no agent change
+        access, where Zammad would make it public.
         """
         try:
             session = await context.session()

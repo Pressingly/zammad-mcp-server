@@ -175,7 +175,7 @@ ticket's group. Everyone else, customers and agents who reach the ticket only as
 organization, is treated as the ticket's customer, and Zammad answers success while it keeps only `title`, `state`
 and non-internal custom attributes from a ticket update and saves every new article as a public customer note.
 Older versions decided this from the `ticket.agent` permission alone (customers were already forced to public
-notes, but could set the priority and pending time). This server refuses what would be dropped instead of reporting success,
+notes, but could set the priority and pending time, and on 6.x the group). This server refuses what would be dropped instead of reporting success,
 so it behaves the same against both:
 
 - `update_ticket` refuses `priority`, `group`, `owner_id` and `pending_time` from customers (and from a caller
@@ -185,8 +185,8 @@ so it behaves the same against both:
   because Zammad would make it public. Public notes need no check. If Zammad still saves an internal note as public,
   the result carries a `warning`.
 - `prepare_email_reply` and `send_email_reply` check change access too, because Zammad would save the reply as a
-  public note and send no email. `send_email_reply` also returns an error if the created article is not an agent
-  email.
+  public note and send no email. `send_email_reply` also returns an error if Zammad reports the created article as
+  a non-email type or a non-Agent sender (an answer without those fields counts as queued, to avoid a double send).
 - The check is `POST /tickets/mass_update` with only `ticket_ids`: Zammad (6.1 and later) authorizes agent change
   access on the ticket and answers 422 without it, and with no attributes and no article it changes nothing. It costs
   one extra request per checked write.

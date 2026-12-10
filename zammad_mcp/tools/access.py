@@ -7,7 +7,7 @@ who reaches the ticket only as its customer or through a shared
 organization, is treated as a customer on that ticket, and Zammad answers
 200 while it:
 
-- keeps only ``title``, ``state`` and custom attributes from ``PUT /tickets/:id``;
+- keeps only ``title``, ``state`` and non-internal custom attributes from ``PUT /tickets/:id``;
 - saves every new article as a public customer note (``internal`` forced to
   false, an ``email`` type turned into ``note``).
 
