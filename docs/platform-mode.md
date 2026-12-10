@@ -163,7 +163,7 @@ between replicas.
 | `MCP_OIDC_SCOPES` | `openid` | Upstream scopes, space- or comma-separated |
 | `MCP_ACCESS_TOKEN_TTL_SECONDS` | `86400` | Lifetime of the token FastMCP issues to the MCP client (the upstream token refreshes hourly underneath) |
 | `MCP_ALLOWED_ORIGINS` | `*` | CORS origins |
-| `MCP_LOG_LEVEL` | `INFO` | Log level; logs are JSON lines on stderr and audit lines are always kept. FastMCP's operation logger stays at INFO or above even at `DEBUG`, so tool arguments are never logged |
+| `MCP_LOG_LEVEL` | `INFO` | Log level; logs are JSON lines on stderr and audit lines are always kept. FastMCP's operation logger stays at INFO or above even at `DEBUG`, and a call that fails validation logs its error types and locations, so tool arguments stay out of the logs |
 | `MCP_ENV` | | `production` adds a note to the warning when storage is in process |
 | `ZAMMAD_SSO_EMAIL_HEADER` | `X-Auth-Request-Email` | Identity header the SSO middleware trusts, for other deployments |
 | `ZAMMAD_SSO_ACCESS_TOKEN_HEADER` | `X-Auth-Request-Access-Token` | Access-token header for a corporate-ID gate |

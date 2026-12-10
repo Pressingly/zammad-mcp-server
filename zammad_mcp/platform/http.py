@@ -32,7 +32,6 @@ import httpx
 import uvicorn
 from fastmcp import FastMCP
 from fastmcp.server.http import StarletteWithLifespan
-from fastmcp.server.middleware.logging import StructuredLoggingMiddleware
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Mount, Route
@@ -45,6 +44,7 @@ from zammad_mcp.credentials.header import API_KEY_MOUNT_PATH
 from zammad_mcp.platform.cognito import ZammadCognitoProvider
 from zammad_mcp.platform.credentials import MintedCredentialProvider, platform_tier_resolver
 from zammad_mcp.platform.issuer import ZammadIssuerProvider
+from zammad_mcp.platform.log_redaction import ErrorTypeLoggingMiddleware, ToolArgumentFilter
 from zammad_mcp.platform.mint import (
     CACHE_SALT,
     MIN_EDGE_SECRET_LENGTH,
@@ -164,7 +164,7 @@ def build_platform_server(
         confirmation_backend=confirmation_backend,
         auth=build_cognito_provider(platform, oauth_storage),
     )
-    mcp.add_middleware(StructuredLoggingMiddleware(include_payloads=False))
+    mcp.add_middleware(ErrorTypeLoggingMiddleware())
     return mcp
 
 
@@ -279,12 +279,14 @@ def configure_logging(level: str, redactions: Mapping[str, str] | None = None) -
     """JSON on stderr; audit lines (``zammad_mcp.audit``) are kept whatever ``MCP_LOG_LEVEL`` says.
 
     FOSS-560: ``PAYLOAD_LOGGERS`` never drop below INFO, because at DEBUG FastMCP
-    writes every tool call's arguments (ticket notes, user-written text) there.
+    writes every tool call's arguments (ticket notes, user-written text) there,
+    and each handler strips the arguments FastMCP prints when a call fails validation.
     """
     for name in LOGGERS:
         target = logging.getLogger(name)
         handler = logging.StreamHandler(sys.stderr)
         handler.setFormatter(JSONFormatter(redactions))
+        handler.addFilter(ToolArgumentFilter())
         target.handlers = [handler]
         target.setLevel(level)
         target.propagate = False

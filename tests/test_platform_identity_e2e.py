@@ -227,10 +227,16 @@ async def test_debug_logs_never_carry_tool_arguments_tokens_or_emails(server, za
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://mcp.test") as client:
             await rpc(client, bearer, "tools/call", {"name": "search_tickets", "arguments": {"query": marker}})
+            invalid = {"name": "create_ticket", "arguments": {"body": marker, "customer": "cara@example.com"}}
+            refused = await rpc(client, bearer, "tools/call", invalid)
 
     logged = stream.getvalue()
+    assert refused["isError"] is True
     assert '"level": "DEBUG"' in logged
     assert '\\"method\\": \\"tools/call\\"' in logged
+    assert "Invalid arguments for tool 'create_ticket': missing_argument at title" in logged
+    assert '\\"error\\": \\"ValidationError\\"' in logged
+    assert "cara@example.com" not in logged
     assert zammad.minted
     assert marker not in logged
     assert bearer not in logged
