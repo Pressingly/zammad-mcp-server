@@ -279,9 +279,9 @@ def test_json_formatter_includes_the_error():
     assert entry["error"] == {"type": "ValueError", "message": "boom"}
 
 
-def test_configure_logging_installs_one_json_handler(monkeypatch):
+def test_configure_logging_installs_one_json_handler(restore_loggers):
     for name in platform_http.LOGGERS:
-        monkeypatch.setattr(logging.getLogger(name), "handlers", [])
+        logging.getLogger(name).handlers = []
     platform_http.configure_logging("WARNING")
     platform_http.configure_logging("WARNING")
 
@@ -290,6 +290,23 @@ def test_configure_logging_installs_one_json_handler(monkeypatch):
     assert len(target.handlers) == 1
     assert isinstance(target.handlers[0].formatter, platform_http.JSONFormatter)
     assert target.level == logging.WARNING
+
+
+@pytest.mark.parametrize(
+    ("configured", "floor"),
+    [("DEBUG", logging.INFO), ("INFO", logging.INFO), ("WARNING", logging.WARNING), ("ERROR", logging.ERROR)],
+)
+def test_payload_loggers_never_drop_below_info_or_the_configured_level(restore_loggers, configured, floor):
+    platform_http.configure_logging(configured)
+
+    assert logging.getLogger("fastmcp").level == logging.getLevelNamesMapping()[configured]
+    for name in platform_http.PAYLOAD_LOGGERS:
+        payload_logger = logging.getLogger(name)
+        assert payload_logger.getEffectiveLevel() == floor
+        assert not payload_logger.isEnabledFor(logging.DEBUG)
+    root = logging.getLogger()
+    assert root.level == max(logging.getLevelNamesMapping()[configured], logging.WARNING)
+    assert sum(isinstance(handler.formatter, platform_http.JSONFormatter) for handler in root.handlers) == 1
 
 
 @pytest.fixture
@@ -407,9 +424,7 @@ def test_startup_line_reports_the_pool_and_client_ids_as_set_only(caplog):
     assert ENV["OIDC_CLIENT_ID"] not in caplog.text
 
 
-def test_library_log_lines_never_print_the_pool_or_client_id(monkeypatch):
-    for name in platform_http.LOGGERS:
-        monkeypatch.setattr(logging.getLogger(name), "handlers", [])
+def test_library_log_lines_never_print_the_pool_or_client_id(restore_loggers):
     platform_http.configure_logging("INFO", platform_http.log_redactions(PlatformSettings.from_env(ENV)))
     formatter = logging.getLogger("fastmcp").handlers[0].formatter
     issuer = f"https://cognito-idp.ap-southeast-1.amazonaws.com/{ENV['COGNITO_USER_POOL_ID']}"

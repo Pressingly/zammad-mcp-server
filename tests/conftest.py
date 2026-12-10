@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -122,3 +123,22 @@ def fake() -> FakeZammad:
 @pytest.fixture
 def customer_fake() -> FakeZammad:
     return FakeZammad(me=CUSTOMER_ME)
+
+
+@pytest.fixture
+def restore_loggers() -> Iterator[None]:
+    """Put back what ``configure_logging`` changes, so levels and handlers do not leak into later tests."""
+    from zammad_mcp.platform import http as platform_http
+
+    names = ("root", *platform_http.LOGGERS, platform_http.AUDIT_LOGGER, *platform_http.PAYLOAD_LOGGERS)
+    saved = {name: _logger_state(logging.getLogger(name)) for name in names}
+    yield
+    for name, (level, handlers, propagate) in saved.items():
+        target = logging.getLogger(name)
+        target.setLevel(level)
+        target.handlers = handlers
+        target.propagate = propagate
+
+
+def _logger_state(target: logging.Logger) -> tuple[int, list[logging.Handler], bool]:
+    return target.level, list(target.handlers), target.propagate
