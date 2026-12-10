@@ -63,7 +63,7 @@ image) and is enabled by `COGNITO_USER_POOL_ID`. Community mode never imports it
 | `COGNITO_UPSTREAM_AUTH_URL` / `COGNITO_UPSTREAM_TOKEN_URL` | discovered | Route `/authorize` and `/token` through an auth proxy |
 | `MCP_ACCESS_TOKEN_TTL_SECONDS` | `86400` | Lifetime of the token issued to the MCP client |
 | `MCP_OIDC_SCOPES` | `openid` | Upstream scopes |
-| `MCP_LOG_LEVEL` | `INFO` | JSON log level |
+| `MCP_LOG_LEVEL` | `INFO` | JSON log level; tool arguments are never logged, even at `DEBUG` |
 | `ZAMMAD_HTTP_API_KEY_ROUTE` | `false` | `true` also serves `/http/api-key/mcp` for personal tokens, bypassing the SSO proxy and corporate-ID gate (startup warning). Platform mode only; community mode always serves it |
 
 See [docs/platform-mode.md](docs/platform-mode.md) for the mint flow, the cache and every setting.

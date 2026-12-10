@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import sys
 import time
 
 import httpx
@@ -17,7 +19,7 @@ from key_value.aio.stores.memory import MemoryStore
 from tests.helpers import MCP_HEADERS
 from tests.platform_fakes import AGENT_PERMISSIONS, COOKIE_NAME, CUSTOMER_PERMISSIONS, EDGE_SECRET, FakeSsoZammad
 from zammad_mcp.config import Settings
-from zammad_mcp.platform.http import build_platform_server
+from zammad_mcp.platform.http import build_platform_server, configure_logging
 from zammad_mcp.platform.settings import PlatformSettings
 from zammad_mcp.platform.storage import MemoryKeyValue
 
@@ -212,3 +214,25 @@ async def test_a_session_without_a_stored_id_token_is_rejected(server, zammad):
 
     assert response.status_code == 401
     assert zammad.requests == []
+
+
+async def test_debug_logs_never_carry_tool_arguments_tokens_or_emails(server, zammad, monkeypatch, restore_loggers):
+    marker = "note-body-that-must-not-be-logged"
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stream)
+    configure_logging("DEBUG")
+    app, provider, keys = server
+    bearer = await sign_in(provider, keys, "ada@example.com", "sid-ada")
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://mcp.test") as client:
+            await rpc(client, bearer, "tools/call", {"name": "search_tickets", "arguments": {"query": marker}})
+
+    logged = stream.getvalue()
+    assert '"level": "DEBUG"' in logged
+    assert '\\"method\\": \\"tools/call\\"' in logged
+    assert zammad.minted
+    assert marker not in logged
+    assert bearer not in logged
+    assert not any(token in logged for token in zammad.minted)
+    assert "ada@example.com" not in logged

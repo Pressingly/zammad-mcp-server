@@ -76,6 +76,7 @@ logger = logging.getLogger(__name__)
 CALLBACK_PATH = "/auth/callback"
 LOGGERS = ("fastmcp", "uvicorn", "uvicorn.error", "zammad_mcp")
 AUDIT_LOGGER = "zammad_mcp.audit"
+PAYLOAD_LOGGERS = ("fastmcp.server.mixins.mcp_operations",)
 
 
 def build_cognito_provider(platform: PlatformSettings, oauth_storage: AsyncKeyValue | None) -> ZammadCognitoProvider:
@@ -275,7 +276,11 @@ def log_redactions(platform: PlatformSettings) -> dict[str, str]:
 
 
 def configure_logging(level: str, redactions: Mapping[str, str] | None = None) -> None:
-    """JSON on stderr; audit lines (``zammad_mcp.audit``) are kept whatever ``MCP_LOG_LEVEL`` says."""
+    """JSON on stderr; audit lines (``zammad_mcp.audit``) are kept whatever ``MCP_LOG_LEVEL`` says.
+
+    FOSS-560: ``PAYLOAD_LOGGERS`` never drop below INFO, because at DEBUG FastMCP
+    writes every tool call's arguments (ticket notes, user-written text) there.
+    """
     for name in LOGGERS:
         target = logging.getLogger(name)
         handler = logging.StreamHandler(sys.stderr)
@@ -284,6 +289,9 @@ def configure_logging(level: str, redactions: Mapping[str, str] | None = None) -
         target.setLevel(level)
         target.propagate = False
     logging.getLogger(AUDIT_LOGGER).setLevel(logging.INFO)
+    payload_floor = max(logging.getLevelNamesMapping()[level], logging.INFO)
+    for name in PAYLOAD_LOGGERS:
+        logging.getLogger(name).setLevel(payload_floor)
 
 
 def _presence(value: str | None) -> str:

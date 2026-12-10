@@ -292,6 +292,20 @@ def test_configure_logging_installs_one_json_handler(monkeypatch):
     assert target.level == logging.WARNING
 
 
+@pytest.mark.parametrize(
+    ("configured", "floor"),
+    [("DEBUG", logging.INFO), ("INFO", logging.INFO), ("WARNING", logging.WARNING), ("ERROR", logging.ERROR)],
+)
+def test_payload_loggers_never_drop_below_info_or_the_configured_level(restore_loggers, configured, floor):
+    platform_http.configure_logging(configured)
+
+    assert logging.getLogger("fastmcp").level == logging.getLevelNamesMapping()[configured]
+    for name in platform_http.PAYLOAD_LOGGERS:
+        payload_logger = logging.getLogger(name)
+        assert payload_logger.getEffectiveLevel() == floor
+        assert not payload_logger.isEnabledFor(logging.DEBUG)
+
+
 @pytest.fixture
 def platform_env(monkeypatch):
     for key in (
