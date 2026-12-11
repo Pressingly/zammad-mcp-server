@@ -279,9 +279,9 @@ def test_json_formatter_includes_the_error():
     assert entry["error"] == {"type": "ValueError", "message": "boom"}
 
 
-def test_configure_logging_installs_one_json_handler(monkeypatch):
+def test_configure_logging_installs_one_json_handler(restore_loggers):
     for name in platform_http.LOGGERS:
-        monkeypatch.setattr(logging.getLogger(name), "handlers", [])
+        logging.getLogger(name).handlers = []
     platform_http.configure_logging("WARNING")
     platform_http.configure_logging("WARNING")
 
@@ -290,6 +290,23 @@ def test_configure_logging_installs_one_json_handler(monkeypatch):
     assert len(target.handlers) == 1
     assert isinstance(target.handlers[0].formatter, platform_http.JSONFormatter)
     assert target.level == logging.WARNING
+
+
+@pytest.mark.parametrize(
+    ("configured", "floor"),
+    [("DEBUG", logging.INFO), ("INFO", logging.INFO), ("WARNING", logging.WARNING), ("ERROR", logging.ERROR)],
+)
+def test_payload_loggers_never_drop_below_info_or_the_configured_level(restore_loggers, configured, floor):
+    platform_http.configure_logging(configured)
+
+    assert logging.getLogger("fastmcp").level == logging.getLevelNamesMapping()[configured]
+    for name in platform_http.PAYLOAD_LOGGERS:
+        payload_logger = logging.getLogger(name)
+        assert payload_logger.getEffectiveLevel() == floor
+        assert not payload_logger.isEnabledFor(logging.DEBUG)
+    root = logging.getLogger()
+    assert root.level == max(logging.getLevelNamesMapping()[configured], logging.WARNING)
+    assert sum(isinstance(handler.formatter, platform_http.JSONFormatter) for handler in root.handlers) == 1
 
 
 @pytest.fixture
@@ -306,7 +323,7 @@ def platform_env(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     for key, value in ENV.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(platform_http, "configure_logging", lambda level: None)
+    monkeypatch.setattr(platform_http, "configure_logging", lambda level, redactions=None: None)
 
 
 def _run_and_capture(monkeypatch, caplog) -> tuple[Starlette, dict]:
@@ -392,6 +409,45 @@ def test_startup_warns_when_links_would_point_at_the_internal_url(caplog):
 
     assert "point at the internal URL" in caplog.text
     assert "accepts any redirect_uri" in caplog.text
+
+
+def test_startup_line_reports_the_pool_and_client_ids_as_set_only(caplog):
+    with caplog.at_level(logging.INFO, logger="zammad_mcp"):
+        platform_http._log_startup(community_settings(ENV), PlatformSettings.from_env(ENV))
+
+    startup = [r.getMessage() for r in caplog.records if r.getMessage().startswith("platform mode:")]
+    assert len(startup) == 1
+    assert "cognito pool=set region=ap-southeast-1" in startup[0]
+    assert "client_id=set" in startup[0]
+    assert "secret=set" in startup[0]
+    assert ENV["COGNITO_USER_POOL_ID"] not in caplog.text
+    assert ENV["OIDC_CLIENT_ID"] not in caplog.text
+
+
+def test_library_log_lines_never_print_the_pool_or_client_id(restore_loggers):
+    platform_http.configure_logging("INFO", platform_http.log_redactions(PlatformSettings.from_env(ENV)))
+    formatter = logging.getLogger("fastmcp").handlers[0].formatter
+    issuer = f"https://cognito-idp.ap-southeast-1.amazonaws.com/{ENV['COGNITO_USER_POOL_ID']}"
+    try:
+        raise RuntimeError(f"unreachable: {issuer}")
+    except RuntimeError:
+        exc_info = sys.exc_info()
+    record = logging.LogRecord(
+        "fastmcp.server.auth.providers.jwt",
+        logging.INFO,
+        __file__,
+        1,
+        "Bearer token rejected for client %s: token expired (issuer %s)",
+        (ENV["OIDC_CLIENT_ID"], issuer),
+        exc_info,
+    )
+
+    line = formatter.format(record)
+
+    assert "Bearer token rejected for client upstream: token expired" in line
+    assert line.count("<pool>") == 2
+    assert ENV["OIDC_CLIENT_ID"] not in line
+    assert ENV["COGNITO_USER_POOL_ID"] not in line
 
 
 def test_an_unset_allowlist_refuses_to_start():

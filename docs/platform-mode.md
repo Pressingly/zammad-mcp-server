@@ -144,14 +144,16 @@ between replicas.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `COGNITO_USER_POOL_ID` | required | Turns platform mode on |
-| `COGNITO_AWS_REGION` | required | Cognito region |
+| `COGNITO_USER_POOL_ID` | required, or `OIDC_ISSUER_URL` | Turns platform mode on |
+| `COGNITO_AWS_REGION` | required with `COGNITO_USER_POOL_ID` | Cognito region |
+| `OIDC_ISSUER_URL` | | FOSS-891: an https OIDC issuer (Moneta's central sign-in broker) **instead of** a Cognito pool; also turns platform mode on. Discovery and JWKS come from the issuer; upstream access tokens need `aud == OIDC_CLIENT_ID` and `token_use == access`. The server is a public PKCE client of it: `OIDC_CLIENT_SECRET` is refused and `MCP_JWT_SIGNING_KEY` is required |
 | `OIDC_CLIENT_ID` | required | Cognito app client id |
 | `OIDC_CLIENT_SECRET` | | Cognito app client secret (confidential client); also the encryption key material |
 | `MCP_JWT_SIGNING_KEY` | | Signing key for public (PKCE) clients; needed when there is no client secret |
 | `MCP_BASE_URL` | required | Public URL of this server, e.g. `https://support-mcp.example.com` |
 | `ZAMMAD_INTERNAL_BASE_URL` | required | Zammad on the internal network, e.g. `http://zammad-nginx:8080`; every Zammad call goes here |
-| `DEFAULT_EMAIL_DOMAIN` | required | Synthetic domain of unverified users (a bare domain: no `@`, scheme or trailing dot); `<cognito:username>@` it is refused |
+| `DEFAULT_EMAIL_DOMAIN` | required, or `ZAMMAD_REAL_EMAILS_ONLY=true` | Synthetic domain of unverified users (a bare domain: no `@`, scheme or trailing dot); `<cognito:username>@` it is refused |
+| `ZAMMAD_REAL_EMAILS_ONLY` | `false` | FOSS-891: `true` where the SSO has no synthetic domain (Moneta customer clusters): only an identity with a real address passes, and a bare `cognito:username` is refused. Refused beside `DEFAULT_EMAIL_DOMAIN` |
 | `ZAMMAD_PUBLIC_URL` | `ZAMMAD_URL` | Base URL for the `url` links in results |
 | `MCP_OAUTH_STORAGE_URL` | unset | Valkey URL for OAuth state, the token cache and confirmations |
 | `MCP_ALLOWED_CLIENT_REDIRECT_URIS` | required | Comma-separated redirect URI patterns (fnmatch) for dynamic client registration, e.g. `https://claude.ai/api/mcp/auth_callback,http://localhost:*/*`. An empty value refuses to start |
@@ -161,7 +163,7 @@ between replicas.
 | `MCP_OIDC_SCOPES` | `openid` | Upstream scopes, space- or comma-separated |
 | `MCP_ACCESS_TOKEN_TTL_SECONDS` | `86400` | Lifetime of the token FastMCP issues to the MCP client (the upstream token refreshes hourly underneath) |
 | `MCP_ALLOWED_ORIGINS` | `*` | CORS origins |
-| `MCP_LOG_LEVEL` | `INFO` | Log level; logs are JSON lines on stderr and audit lines are always kept |
+| `MCP_LOG_LEVEL` | `INFO` | Log level; logs are JSON lines on stderr and audit lines are always kept. FastMCP's operation logger stays at INFO or above even at `DEBUG`, and a call that fails validation logs its error types and locations, so tool arguments stay out of the logs |
 | `MCP_ENV` | | `production` adds a note to the warning when storage is in process |
 | `ZAMMAD_SSO_EMAIL_HEADER` | `X-Auth-Request-Email` | Identity header the SSO middleware trusts, for other deployments |
 | `ZAMMAD_SSO_ACCESS_TOKEN_HEADER` | `X-Auth-Request-Access-Token` | Access-token header for a corporate-ID gate |
